@@ -92,10 +92,10 @@ function range(p,off){
  const f=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
  return{a:iso(a),b:iso(b),label:f(a)+' – '+f(b)};
 }
-let tab='home',form={type:'expense'},edit=null,period='month',off=0,q='',chartCat='crave',catView=null,chartYear=new Date().getFullYear(),budgetMonth=today().slice(0,7);
+let tab='home',form={type:'expense'},edit=null,period='month',off=0,q='',chartCat='crave',catView=null,repMode='cat',itemKey=null,chartYear=new Date().getFullYear(),budgetMonth=today().slice(0,7);
 function txRow(t){
  let title,sign='-',cls='out';
- if(t.type==='expense'){title=cname(t.cat)+(t.who&&t.who!=='Self'?' · '+t.who:'')+(t.status?' · '+t.status:'')}
+ if(t.type==='expense'){title=cname(t.cat)+(t.item?' · '+t.item+(t.qty?' '+t.qty+' '+t.unit:''):'')+(t.who&&t.who!=='Self'?' · '+t.who:'')+(t.status?' · '+t.status:'')}
  else if(t.type==='income'){title='💰 '+t.source;sign='+';cls='in'}
  else if(t.type==='transfer'){title='🔁 To '+ACC[t.to];sign='';cls=''}
  else{title='🤝 '+LOAN[t.loan]+' · '+t.person;if(t.loan==='borrow'||t.loan==='got'){sign='+';cls='in'}}
@@ -126,7 +126,11 @@ home(){
 add(){
  const f=form,t=f.type,accs=Object.entries(ACC);
  let x='';
- if(t==='expense')x=`<label>Category</label><select id="f_cat">${opts(cats(),f.cat)}</select><label>For whom</label><select id="f_who">${opts([['Self','Self'],['Friends','Friends'],['Family','Family']],f.who)}</select>`;
+ if(t==='expense')x=`<label>Category</label><select id="f_cat">${opts(cats(),f.cat)}</select><label>For whom</label><select id="f_who">${opts([['Self','Self'],['Friends','Friends'],['Family','Family']],f.who)}</select>
+ <label>Item ka naam (optional)</label><input id="f_item" list="itemList" value="${esc(f.item)}" placeholder="e.g. Facewash"><datalist id="itemList">${[...new Set(S.tx.map(x=>x.item).filter(Boolean))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+ <label>Quantity (optional)</label><div class="row" style="padding:0"><input id="f_qty" type="number" inputmode="decimal" value="${esc(f.qty)}" placeholder="100"><select id="f_unit">${opts(['ml','L','g','kg','pcs'].map(v=>[v,v]),f.unit||'pcs')}</select></div>
+ <label>Use shuru kiya (khali = kharidne ki date)</label><input id="f_start" type="date" value="${esc(f.start)}">
+ <label>Khatam hua (abhi chal raha hai to khali)</label><input id="f_done" type="date" value="${esc(f.done)}">`;
  if(t==='income')x=`<label>Source</label><select id="f_source">${opts(['Salary','Reimbursement','Other'].map(v=>[v,v]),f.source)}</select>`;
  if(t==='transfer')x=`<label>To account</label><select id="f_to">${opts(accs,f.to||'sav')}</select>`;
  if(t==='loan')x=`<label>What happened</label><select id="f_loan">${opts(Object.entries(LOAN),f.loan)}</select><label>Person</label><input id="f_person" value="${esc(f.person)}">`;
@@ -139,10 +143,12 @@ add(){
 },
 history(){
  const r=range(period,off),all=sorted(S.tx.filter(t=>t.date>=r.a&&t.date<=r.b));
+ const sw=`<div class="seg">${[['cat','Categories'],['items','Items']].map(([v,l])=>`<button data-mode="${v}" class="${v===repMode?'on':''}">${l}</button>`).join('')}</div>`;
+ if(repMode==='items')return itemKey?itemDetail(r):itemReport(r,sw);
  if(catView)return catDetail(r,all.filter(t=>t.type==='expense'&&eff(t)===catView));
  const inc=sum(all.filter(t=>t.type==='income')),ex=all.filter(t=>t.type==='expense'),tot=sum(ex);
  const by={};ex.forEach(t=>by[eff(t)]=(by[eff(t)]||0)+t.amt);
- return `<h1>Reports</h1><div class="seg">${[['week','Week'],['month','Month'],['3m','3 Months'],['year','Year']].map(([v,l])=>`<button data-period="${v}" class="${v===period?'on':''}">${l}</button>`).join('')}</div>
+ return `<h1>Reports</h1>${sw}<div class="seg">${[['week','Week'],['month','Month'],['3m','3 Months'],['year','Year']].map(([v,l])=>`<button data-period="${v}" class="${v===period?'on':''}">${l}</button>`).join('')}</div>
  <div class="row"><button class="sm" data-off="-1">‹</button><span class="mu">${r.label}</span><button class="sm" data-off="1">›</button></div>
  <div class="card"><div class="row"><span>Income</span><b class="in">${rs(inc)}</b></div><div class="row"><span>Spent</span><b class="out">${rs(tot)}</b></div><div class="row"><span>Income minus spent</span><b>${rs(inc-tot)}</b></div></div>
  <div class="card">${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<div class="tap" role="button" tabindex="0" data-cat="${esc(c)}"><div class="row"><span>${esc(cname(c))}</span><b>${rs(v)} ›</b></div><div class="bar"><i style="width:${v/tot*100}%"></i></div></div>`).join('')||'<div class="mu">No spending in this period.</div>'}</div>
@@ -181,9 +187,53 @@ function catDetail(r,list){
  <div class="card hero"><div class="serif">${esc(cname(catView))}</div><div class="big">${rs(sum(list))}</div><div class="mu">${list.length} ${list.length===1?'entry':'entries'}</div></div>
  ${Object.keys(days).sort().reverse().map(d=>`<div class="row"><h3 style="margin:0">${f(d)}</h3><b>${rs(sum(days[d]))}</b></div><div class="card list">${days[d].map(txRow).join('')}</div>`).join('')||'<div class="card mu">Is period mein koi kharcha nahi.</div>'}`;
 }
+const keyOf=t=>t.cat+'|'+t.item.toLowerCase()+'|'+t.unit;
+const num=n=>(Math.round(n*10)/10).toLocaleString('en-PK');
+const dayNo=d=>Date.parse(d+'T00:00:00Z')/864e5;
+const span=t=>dayNo(t.done)-dayNo(t.start||t.date)+1;
+function usedIn(t,a,b){
+ if(!t.done)return 0;
+ const n=Math.min(dayNo(t.done),dayNo(b))-Math.max(dayNo(t.start||t.date),dayNo(a))+1;
+ return n>0?n/span(t):0;
+}
+function itemStats(list,r){
+ const bought=list.filter(t=>t.date>=r.a&&t.date<=r.b);
+ let uq=0,ur=0;list.forEach(t=>{const f=usedIn(t,r.a,r.b);ur+=t.amt*f;uq+=(t.qty||0)*f});
+ return{bought,paid:sum(bought),bq:bought.reduce((s,t)=>s+(t.qty||0),0),uq,ur};
+}
+function avgLine(list){
+ const fin=list.filter(t=>t.done);if(!fin.length)return'';
+ const days=fin.reduce((s,t)=>s+span(t),0),amt=sum(fin),q=fin.filter(t=>t.qty),u=list[0].unit;
+ const avg=days/fin.length;
+ if(days<30)return `Aik baar average ${num(avg)} din chalta hai`;
+ const qd=q.reduce((s,t)=>s+span(t),0),qt=q.reduce((s,t)=>s+t.qty,0);
+ return `Aik baar ${num(avg)} din · har mahine ${qd?num(qt/qd*30.4)+' '+u+', ':''}${rs(Math.round(amt/days*30.4))}`;
+}
+const groups=()=>{const g={};S.tx.filter(t=>t.type==='expense'&&t.item).forEach(t=>(g[keyOf(t)]=g[keyOf(t)]||[]).push(t));return g};
+function itemReport(r,sw){
+ const byCat={};
+ for(const [k,list] of Object.entries(groups())){
+  const x=itemStats(list,r);if(!x.bought.length&&!x.ur)continue;
+  const u=list[0].unit;
+  (byCat[list[0].cat]=byCat[list[0].cat]||[]).push({paid:x.paid,h:`<div class="row tap" role="button" tabindex="0" data-item="${esc(k)}"><div><div><b>${esc(list[list.length-1].item)}</b> ›</div>
+  <div class="mu">Khareeda: ${x.bought.length} dafa${x.bq?', '+num(x.bq)+' '+u:''}</div>
+  ${x.ur?`<div class="mu">Use hua: ${x.uq?num(x.uq)+' '+u+', ':''}${rs(Math.round(x.ur))}</div>`:''}
+  <div class="mu">${avgLine(list)}</div></div><b>${rs(x.paid)}</b></div>`});
+ }
+ const running=S.tx.filter(t=>t.item&&!t.done);
+ return `<h1>Reports</h1>${sw}${periodBar(r)}
+ ${Object.entries(byCat).map(([c,a])=>`<div class="row"><h3 style="margin:0">${esc(cname(c))}</h3><b>${rs(a.reduce((s,i)=>s+i.paid,0))}</b></div><div class="card list">${a.sort((x,y)=>y.paid-x.paid).map(i=>i.h).join('')}</div>`).join('')||'<div class="card mu">Is period mein koi item nahi. Add karte waqt "Item ka naam" likhein.</div>'}
+ ${running.length?`<h3>Chal rahi cheezein</h3><div class="card list">${sorted(running).map(t=>`<div class="row"><div>${esc(t.item)}<div class="mu">${esc(t.start||t.date)} se</div></div><button class="sm" data-finish="${esc(t.id)}">Khatam ho gaya</button></div>`).join('')}</div>`:''}`;
+}
+function itemDetail(r){
+ const list=groups()[itemKey]||[],x=itemStats(list,r);
+ return `<button class="sm back" data-back="1">‹ Items</button>${periodBar(r)}
+ <div class="card hero"><div class="serif">${esc(list.length?list[list.length-1].item:'')}</div><div class="big">${rs(x.paid)}</div><div class="mu">${x.bought.length} dafa khareeda${x.bq?', '+num(x.bq)+' '+list[0].unit:''}</div><div class="mu">${list.length?avgLine(list):''}</div></div>
+ <h3>Poori history</h3><div class="card list">${sorted(list).map(t=>txRow(t)+(t.done?`<div class="mu">${span(t)} din chala (${esc(t.start||t.date)} se ${esc(t.done)})</div>`:'')).join('')}</div>`;
+}
 function results(list){
  const s=q.trim().toLowerCase();
- return list.filter(t=>!s||[t.note,t.cat&&cname(t.cat),t.person,t.source,t.who].join(' ').toLowerCase().includes(s)).map(txRow).join('')||'<div class="mu">No entries.</div>';
+ return list.filter(t=>!s||[t.note,t.item,t.cat&&cname(t.cat),t.person,t.source,t.who].join(' ').toLowerCase().includes(s)).map(txRow).join('')||'<div class="mu">No entries.</div>';
 }
 function render(){
  $('app').innerHTML=views[tab]();
@@ -196,7 +246,11 @@ function saveTx(){
  readForm();
  const f=form,t={id:edit||newId(),type:f.type,date:f.date,amt:Number(f.amt),acc:f.acc,note:(f.note||'').trim()};
  if(!t.date||!(t.amt>0))return alert('Enter a date and an amount above zero.');
- if(t.type==='expense'){t.cat=f.cat;t.who=f.who;if(t.cat==='reimb')t.status=f.status||'Pending'}
+ if(t.type==='expense'){t.cat=f.cat;t.who=f.who;
+  const item=(f.item||'').trim().replace(/\s+/g,' ');
+  if(!item&&(f.qty||f.start||f.done))return alert('Item ka naam likhein.');
+  if(item){t.item=item;t.unit=f.unit;if(Number(f.qty)>0)t.qty=Number(f.qty);if(f.start)t.start=f.start;if(f.done){if(f.done<(f.start||f.date))return alert('Khatam hone ki date, shuru ki date se pehle nahi ho sakti.');t.done=f.done}}
+ if(t.cat==='reimb')t.status=f.status||'Pending'}
  if(t.type==='income'){t.source=f.source;if(f.link)t.link=f.link}
  if(t.type==='transfer'){t.to=f.to;if(t.to===t.acc)return alert('Choose two different accounts.')}
  if(t.type==='loan'){t.loan=f.loan;t.person=(f.person||'').trim();if(!t.person)return alert('Enter the person\'s name.')}
@@ -238,10 +292,13 @@ async function restore(file){
  }catch(e){alert('This is not a valid Monefy backup file.')}
 }
 document.addEventListener('click',async e=>{
- const el=e.target.closest('button,[data-edit],[data-cat]');if(!el)return;const d=el.dataset,id=el.id;
- if(d.cat){catView=d.cat;render();scrollTo(0,0)}
- else if(d.back){catView=null;render()}
- else if(d.tab){catView=null;tab=d.tab;edit=null;form={type:'expense'};off=0;render()}
+ const el=e.target.closest('button,[data-edit],[data-cat],[data-item]');if(!el)return;const d=el.dataset,id=el.id;
+ if(d.mode){repMode=d.mode;catView=itemKey=null;render()}
+ else if(d.item){itemKey=d.item;render();scrollTo(0,0)}
+ else if(d.finish){const t=S.tx.find(x=>x.id===d.finish),st=t.start||t.date;if(confirm(t.item+' aaj khatam ho gaya?')){t.done=today()<st?st:today();save();render()}}
+ else if(d.cat){catView=d.cat;render();scrollTo(0,0)}
+ else if(d.back){catView=itemKey=null;render()}
+ else if(d.tab){catView=itemKey=null;tab=d.tab;edit=null;form={type:'expense'};off=0;render()}
  else if(d.edit){form={...S.tx.find(t=>t.id===d.edit)};edit=d.edit;tab='add';render();scrollTo(0,0)}
  else if(d.type){readForm();form.type=d.type;render()}
  else if(d.period){period=d.period;off=0;render()}
